@@ -1,5 +1,19 @@
 # Tweaker: GUI dev — Changelog
 
+## 0.2.373-dev (2026-11-22) -- Extract the modded loadout store module (WP-GUT-02)
+
+- New engine-free `_gut_loadout_store.lua` holds every read and write of the
+  modded loadout store and the readonly overlay behind one mutation API
+  (seed and repair, read decision, set, select, add, delete, overlay,
+  reset, exit-snapshot reconcile, bot designation, batch). Each method is a
+  line-for-line port of the writer it replaces, quirks included; the saved
+  shape is unchanged (advances #375, #402, #954, #1033, #353, #354).
+- Not called by any hook yet: no behaviour change. WP-GUT-03 routes the
+  nine writers through it one at a time.
+- Offline coverage: the nine writers are characterized against the real
+  hook bodies, and the store reproduces the same saved tables. No in-game
+  acceptance (none needed for an unwired module).
+
 ## 0.2.372-dev (2026-11-15) -- Release-train re-version, no code change
 
 - Release-train re-version, no code change. Same source as 0.2.371-dev
