@@ -9,170 +9,10 @@
 -- This proves the driver's control flow and evidence lines only. It does not prove that any engine call
 -- behaves like the stub: that is what rig runs are for.
 return function(H, repo_root)
-    local DRIVER = repo_root .. "/tools/harness/driver/vt2_rig_driver.lua"
-    local BOOTSTRAP = repo_root .. "/tools/harness/bootstrap/vt2_rig_driver.mod"
-    local NONCE = "0123abcd"
-
-    local function read(path)
-        local file = assert(io.open(path, "rb"))
-        local text = file:read("*a")
-        file:close()
-        return text
-    end
-
-    local function hex(text)
-        return (text:gsub(".", function(c)
-            return string.format("%02x", c:byte())
-        end))
-    end
-
-    -- A private global table for one simulated game: the bootstrap, the driver and the cases all run in it.
-    local function new_env(plan, opts)
-        opts = opts or {}
-        local env, lines, settings = {}, {}, { vt2_rig_plan = plan }
-        setmetatable(env, { __index = _G })
-        env._G = env
-        env.print = function(...)
-            local parts = {}
-            for i = 1, select("#", ...) do
-                parts[i] = tostring((select(i, ...)))
-            end
-            lines[#lines + 1] = table.concat(parts, "\t")
-        end
-        -- Lua 5.1 gives a loadstring chunk the thread's globals; keep compiled code inside the private table.
-        env.loadstring = function(source, name)
-            local chunk, err = loadstring(source, name)
-            if chunk then
-                setfenv(chunk, env)
-            end
-            return chunk, err
-        end
-        env.table = setmetatable({
-            clear = function(t)
-                for key in pairs(t) do
-                    t[key] = nil
-                end
-            end,
-        }, { __index = table })
-        env.MODDED_REALM = opts.modded_realm ~= false
-        env.Development = {
-            application_parameter = { ["vt2-test-run"] = opts.command_line_nonce or NONCE },
-            _hardcoded_dev_params = {},
-        }
-        env.GameSettingsDevelopment = {}
-        env.Application = {
-            user_setting = function(key)
-                return settings[key]
-            end,
-            set_user_setting = function(key, value)
-                settings[key] = value
-            end,
-            save_user_settings = function()
-                settings.saves = (settings.saves or 0) + 1
-            end,
-        }
-        local hero = { name = "stub hero unit" }
-        env.Unit = {
-            alive = function(unit)
-                return unit ~= nil and unit == hero
-            end,
-        }
-        env.Boot = { quit_game = false }
-        env.Managers = {
-            player = {
-                local_player = function()
-                    return { player_unit = hero }
-                end,
-                bots = function()
-                    return {}
-                end,
-            },
-            state = {
-                game_mode = {
-                    level_key = function()
-                        return "inn_level"
-                    end,
-                },
-            },
-            backend = opts.backend,
-        }
-        env.cjson = opts.cjson
-        return env, lines, settings
-    end
-
-    local function make_plan(cases, extra)
-        local plan = {
-            nonce = NONCE,
-            name = "offline",
-            timeout = 600,
-            settle = 1,
-            quit = true,
-            driver_hex = hex(read(DRIVER)),
-            cases = {},
-        }
-        for i, case in ipairs(cases) do
-            plan.cases[i] = { id = case.id, arena = case.arena or "keep", hex = hex(case.src) }
-        end
-        for key, value in pairs(extra or {}) do
-            plan[key] = value
-        end
-        return plan
-    end
-
-    local function boot(plan, opts)
-        local env, lines, settings = new_env(plan, opts)
-        local chunk = assert(loadfile(BOOTSTRAP))
-        setfenv(chunk, env)
-        local mod_data = chunk()
-        H.equal(type(mod_data.run), "function", "bootstrap returns a table with run()")
-        local ok, object = pcall(mod_data.run)
-        H.truthy(ok, "bootstrap run() raised: " .. tostring(object))
-        return object, env, lines, settings
-    end
-
-    local function callback(object, name, ...)
-        local cb = object[name]
-        if not cb then
-            return
-        end
-        local ok, err = pcall(cb, object, ...)
-        if not ok then
-            error("driver callback " .. name .. " raised; the game would disable its callbacks: " .. tostring(err), 2)
-        end
-    end
-
-    local function run_to_end(object, env, max_ticks)
-        callback(object, "on_game_state_changed", "enter", "StateTitleScreen")
-        callback(object, "update", 0.1)
-        callback(object, "on_game_state_changed", "enter", "StateIngame")
-        for _ = 1, max_ticks or 20000 do
-            callback(object, "update", 0.1)
-            if env.Boot.quit_game then
-                return true
-            end
-        end
-        return false
-    end
-
-    local function count(lines, pattern)
-        local n = 0
-        for _, line in ipairs(lines) do
-            if line:find(pattern) then
-                n = n + 1
-            end
-        end
-        return n
-    end
-
-    local function first(lines, pattern)
-        for _, line in ipairs(lines) do
-            if line:find(pattern) then
-                return line
-            end
-        end
-    end
-
-    local tag = "^%[vt2t:" .. NONCE .. "%] "
+    local E = assert(loadfile(repo_root .. "/qa/lua/tests/_rig_driver_env.lua"))()(H, repo_root)
+    local NONCE, tag = E.NONCE, E.tag
+    local read, hex, make_plan, boot, callback, run_to_end, count, first =
+        E.read, E.hex, E.make_plan, E.boot, E.callback, E.run_to_end, E.count, E.first
 
     local PASS_CASE = [[
 return {
@@ -227,6 +67,82 @@ return {
         H.truthy(type(settings.vt2_rig_progress) == "table" and settings.vt2_rig_progress.phase == "QUIT", "progress checkpoint ends in QUIT")
     end)
 
+    -- WP-H-08 step 4: the lobby is made private once at KEEP READY (MatchmakingManager.set_game_privacy, read back with
+    -- is_game_private, matchmaking_manager.lua:2246-2255, 2299-2305); a missing or refusing manager is reported only.
+    local function matchmaking_stub(env, is_server)
+        local mm = { calls = {}, private = false }
+        function mm.set_game_privacy(_, is_private)
+            mm.calls[#mm.calls + 1] = { value = is_private, in_coroutine = coroutine.running() ~= nil, keep_ready_before = mm.keep_ready_seen }
+            if is_server then
+                mm.private = is_private and true or false
+            end
+        end
+        function mm.is_game_private()
+            return mm.private
+        end
+        env.Managers.matchmaking = mm
+        return mm
+    end
+
+    H.test("rig driver: the lobby is made private once at KEEP READY; a refusing or missing manager is reported", function()
+        local plan = make_plan({ { id = "pass", src = PASS_CASE } })
+        local object, env, lines = boot(plan)
+        local mm = matchmaking_stub(env, true)
+        H.truthy(run_to_end(object, env), "run completed")
+        H.equal(#mm.calls, 1, "set_game_privacy called once")
+        H.equal(mm.calls[1].value, true, "with true")
+        H.equal(mm.calls[1].in_coroutine, false, "from the driver's update")
+        H.equal(count(lines, tag .. "LOBBY private=true how=set_game_privacy$"), 1, "LOBBY private=true")
+        local keep_at, lobby_at, case_at
+        for i, line in ipairs(lines) do
+            keep_at = keep_at or (line:find(tag .. "KEEP READY") and i)
+            lobby_at = lobby_at or (line:find(tag .. "LOBBY ") and i)
+            case_at = case_at or (line:find(tag .. "CASE BEGIN") and i)
+        end
+        H.truthy(keep_at and lobby_at and case_at and keep_at < lobby_at and lobby_at < case_at, "after KEEP READY, before the first case")
+
+        local plan2 = make_plan({ { id = "pass", src = PASS_CASE } })
+        local object2, env2, lines2 = boot(plan2)
+        matchmaking_stub(env2, false)
+        H.truthy(run_to_end(object2, env2), "run completed (not the server)")
+        H.equal(count(lines2, tag .. "LOBBY private=false how=set_game_privacy$"), 1, "a lobby the call did not change is reported false")
+
+        local plan3 = make_plan({ { id = "pass", src = PASS_CASE } })
+        local object3, env3, lines3 = boot(plan3)
+        H.truthy(run_to_end(object3, env3), "run completed (no matchmaking manager)")
+        H.truthy(first(lines3, tag .. "LOBBY private=unknown how=set_game_privacy err="), "no manager: unknown, with the error")
+        H.equal(count(lines3, tag .. "CASE END id=pass verdict=PASS"), 1, "and the run goes on")
+    end)
+
+    H.test("rig cases profile_forced and save_fresh: pass in a stub game with the forced settings, fail without them", function()
+        local function forced_world(env, on)
+            matchmaking_stub(env, on)
+            env.Managers.mod = { developer_mode_enabled = function() return on end }
+            local settings = on and { developer_mode = true, logging_mode = "custom", output_mode_echo = 3, output_mode_error = 3,
+                output_mode_warning = 3, output_mode_info = 1, output_mode_debug = 1 } or { developer_mode = false, logging_mode = "default" }
+            local vmf = { get = function(_, key) return settings[key] end }
+            env.get_mod = function(name) return name == "VMF" and vmf or nil end
+            env.SaveData = { save_loaded = not on }
+        end
+        local function run_cases(on)
+            local plan = make_plan({
+                { id = "profile-forced", src = read(repo_root .. "/qa/runtime/_rig/profile_forced.lua") },
+                { id = "save-fresh", src = read(repo_root .. "/qa/runtime/_rig/save_fresh.lua") },
+            })
+            local object, env, lines = boot(plan)
+            forced_world(env, on)
+            H.truthy(run_to_end(object, env), "run completed")
+            return lines
+        end
+        local lines = run_cases(true)
+        H.truthy(first(lines, tag .. "CASE END id=profile%-forced verdict=PASS"), "profile-forced passes: " .. tostring(first(lines, tag .. "CASE END id=profile%-forced")))
+        H.truthy(first(lines, tag .. "CASE END id=save%-fresh verdict=PASS"), "save-fresh passes: " .. tostring(first(lines, tag .. "CASE END id=save%-fresh")))
+        local off = run_cases(false)
+        H.truthy(first(off, tag .. "CASE END id=profile%-forced verdict=FAIL .*the mod manager runs in developer mode"), "profile-forced fails without the forced settings")
+        H.truthy(first(off, tag .. "ASSERT id=profile%-forced n=%d+ FAIL label=\"the host's lobby is private\""), "and names the lobby")
+        H.truthy(first(off, tag .. "CASE END id=save%-fresh verdict=FAIL"), "save-fresh fails when a save was loaded")
+    end)
+
     H.test("rig driver: a script that throws ends as ERROR and the run continues", function()
         local plan = make_plan({
             { id = "boom", src = "return { run = function(T) T.step('about to throw') error('planted script error') end }" },
@@ -265,6 +181,44 @@ return {
             "INCONCLUSIVE with the label")
         H.equal(count(lines, "never reached"), 0, "nothing after the precondition ran")
         H.equal(count(lines, tag .. "RUN END .* fail=0 .* inconclusive=1"), 1, "RUN END counts it as inconclusive")
+    end)
+
+    -- A case file's own cleanup field: once per started case, every verdict, in the main update, error as a NOTE.
+    H.test("rig driver: a case's own cleanup runs once after every verdict, outside the coroutine, errors as a NOTE", function()
+        local function with_cleanup(id, body, cleanup_body)
+            return { id = id, src = "return { timeout = 1, run = function(T) " .. body .. " end, cleanup = function(T) "
+                .. "vt2_cleanups[#vt2_cleanups + 1] = { id = '" .. id .. "', in_coroutine = coroutine.running() ~= nil, has_T = T ~= nil and T.case_id == '" .. id .. "' } "
+                .. (cleanup_body or "") .. " end }" }
+        end
+        local plan = make_plan({
+            with_cleanup("c-pass", "T.expect(true, 'ok')"),
+            with_cleanup("c-fail", "T.expect(false, 'planted failure')"),
+            with_cleanup("c-error", "error('planted script error')"),
+            with_cleanup("c-inconclusive", "T.require(false, 'planted precondition')"),
+            with_cleanup("c-timeout", "T.wait(30)"),
+            with_cleanup("c-cleanup-raises", "T.expect(true, 'ok')", "error('planted cleanup error')"),
+            { id = "no-cleanup", src = PASS_CASE },
+            { id = "c-never-started", arena = "deus", src = "return { run = function(T) end, cleanup = function() vt2_cleanups[#vt2_cleanups + 1] = { id = 'c-never-started' } end }" },
+        })
+        local object, env, lines = boot(plan)
+        env.vt2_cleanups = {}
+        H.truthy(run_to_end(object, env), "run completed")
+        local ran = {}
+        for _, row in ipairs(env.vt2_cleanups) do
+            ran[#ran + 1] = row.id
+            H.equal(row.in_coroutine, false, row.id .. ": cleanup ran in the main update")
+            H.equal(row.has_T, true, row.id .. ": cleanup got the case's T")
+        end
+        H.equal(table.concat(ran, ","), "c-pass,c-fail,c-error,c-inconclusive,c-timeout,c-cleanup-raises",
+            "each started case's cleanup ran once, in case order; the never-started case's did not")
+        for id, verdict in pairs({ ["c-pass"] = "PASS", ["c-fail"] = "FAIL", ["c-error"] = "ERROR", ["c-inconclusive"] = "INCONCLUSIVE",
+            ["c-timeout"] = "TIMEOUT", ["c-cleanup-raises"] = "PASS" }) do
+            H.truthy(first(lines, tag .. "CASE END id=" .. id:gsub("%-", "%%-") .. " verdict=" .. verdict), id .. " keeps verdict " .. verdict)
+        end
+        H.truthy(first(lines, tag .. "NOTE id=c%-cleanup%-raises key=case_cleanup_error value=\".*planted cleanup error"), "cleanup error recorded as a NOTE")
+        H.truthy(first(lines, tag .. "CASE CLEANUP id=c%-cleanup%-raises ok=false"), "CASE CLEANUP ok=false line")
+        H.equal(count(lines, tag .. "CASE CLEANUP id=c%-pass ok=true"), 1, "CASE CLEANUP line once")
+        H.equal(count(lines, tag .. "CASE CLEANUP id=no%-cleanup"), 0, "no line for a case without cleanup")
     end)
 
     H.test("rig bootstrap: inert unless the command line nonce matches the plan", function()
@@ -781,9 +735,9 @@ end }
     end)
 
     H.test("rig arenas: an arena the driver cannot load ends its cases as INCONCLUSIVE", function()
-        local plan = make_plan({ { id = "deus-case", arena = "deus", src = "return { run = function(T) T.expect(true, 'x') end }" } })
+        local plan = make_plan({ { id = "coop-case", arena = "coop", src = "return { run = function(T) T.expect(true, 'x') end }" } })
         local lines = run_mission(plan)
-        H.truthy(first(lines, tag .. "CASE END id=deus%-case verdict=INCONCLUSIVE .*arena not supported by this driver: deus"), "INCONCLUSIVE names the arena")
+        H.truthy(first(lines, tag .. "CASE END id=coop%-case verdict=INCONCLUSIVE .*arena not supported by this driver: coop"), "INCONCLUSIVE names the arena")
         H.truthy(first(lines, tag .. "RUN END"), "run still ends")
     end)
 
@@ -807,5 +761,64 @@ end }
         H.equal(count(lines, tag .. "CASE END id=main%-ok verdict=PASS asserts=5 failed=0"), 1, "results returned in order")
         H.truthy(first(lines, tag .. "CASE END id=main%-err verdict=ERROR .*planted main error"), "an error in main is the case's ERROR")
         H.truthy(first(lines, tag .. "CASE END id=main%-require verdict=INCONCLUSIVE .*precondition inside main"), "a failed T.require in main stays INCONCLUSIVE")
+    end)
+
+    -- -----------------------------------------------------------------------------------------------------
+    -- WP-H-03: T.cmd runs a regression suite in the main update; the rows it echoes feed T.expect_rt.
+    -- The stub suite echoes rows the way every runner does ("  <VERDICT>: <check>[ -- <detail>]").
+    -- -----------------------------------------------------------------------------------------------------
+    local function boot_with_suite()
+        local calls = {}
+        local plan = make_plan({
+            { id = "rt-asserts", src = [[
+return { run = function(T)
+    local lines = T.cmd("gt_regression_test")
+    T.note("lines", #lines)
+    T.expect_rt("gt_dev", "gt_a")
+    T.expect_rt("gt_dev", "gt_b")
+    T.expect_rt("gt_dev", "gt_x")
+end }
+]] },
+            { id = "rt-skip", src = "return { run = function(T) T.expect_rt('gt_dev', 'gt_s') end }" },
+            { id = "rt-missing-suite", src = "return { run = function(T) T.expect_rt('ct_dev', 'ct_a') end }" },
+            { id = "rt-missing-check", src = "return { run = function(T) T.expect_rt('gt_dev', 'nope') end }" },
+        })
+        local object, env, lines = boot(plan)
+        local VMFMod = {}
+        for _, method in ipairs({ "echo", "info", "warning", "error", "debug" }) do
+            VMFMod[method] = function() end
+        end
+        env.VMFMod = VMFMod
+        local gt = setmetatable({ get_name = function() return "gt_dev" end }, { __index = VMFMod })
+        local vmf = {
+            run_command = function(name)
+                calls[#calls + 1] = { name = name, in_coroutine = coroutine.running() ~= nil }
+                gt:echo("=== gt regression_test (v%s) ===", "0.2.300-dev")
+                gt:echo("  PASS: %s", "gt_a")
+                gt:info("[regression] PASS %s", "gt_a")
+                gt:echo("  FAIL: %s -- %s", "gt_b", "expected 1, got 2")
+                gt:echo("  XPASS: %s -- %s", "gt_x", "open issue 9 no longer reproduces")
+                gt:echo("  SKIP: %s -- %s", "gt_s", "no mission")
+                gt:echo("=== %d passed, %d failed, %d skipped ===", 1, 2, 1)
+            end,
+            get_commands_list = function() return { { name = "gt_regression_test" } } end,
+        }
+        env.get_mod = function(name) return name == "VMF" and vmf or nil end
+        return object, env, lines, calls
+    end
+
+    H.test("rig T.cmd / T.expect_rt: the suite runs in the main update and its rows decide the asserts", function()
+        local object, env, lines, calls = boot_with_suite()
+        H.truthy(run_to_end(object, env), "run completed")
+        H.equal(#calls, 1, "the suite ran once")
+        H.equal(calls[1].in_coroutine, false, "VMF.run_command ran in the main update, not in the case coroutine")
+        H.truthy(first(lines, tag .. "OUT mod=gt_dev via=echo text=\"  FAIL: gt_b %-%- expected 1, got 2\""), "rows are printed as OUT lines for Parse-Sweep")
+        H.truthy(first(lines, tag .. "ASSERT id=rt%-asserts n=%d+ PASS label=\"rt gt_dev gt_a\" got=\"PASS\""), "PASS row passes")
+        H.truthy(first(lines, tag .. "ASSERT id=rt%-asserts n=%d+ FAIL label=\"rt gt_dev gt_b\" got=\"FAIL\" detail=\"expected 1, got 2\""), "FAIL row fails with its detail")
+        H.truthy(first(lines, tag .. "ASSERT id=rt%-asserts n=%d+ PASS label=\"rt gt_dev gt_x\" got=\"XPASS\""), "XPASS counts as passed")
+        H.truthy(first(lines, tag .. "CASE END id=rt%-asserts verdict=FAIL asserts=3 failed=1"), "the case FAILs on the FAIL row")
+        H.truthy(first(lines, tag .. "CASE END id=rt%-skip verdict=INCONCLUSIVE .*not skipped %(no mission%)"), "a SKIP row is INCONCLUSIVE")
+        H.truthy(first(lines, tag .. "CASE END id=rt%-missing%-suite verdict=INCONCLUSIVE .*regression suite of ct_dev ran earlier in this boot"), "a suite not run in this boot is INCONCLUSIVE")
+        H.truthy(first(lines, tag .. "CASE END id=rt%-missing%-check verdict=INCONCLUSIVE .*check nope reported by gt_dev"), "an unknown check is INCONCLUSIVE")
     end)
 end
