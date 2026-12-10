@@ -62,7 +62,7 @@ return function(H, repo_root)
         "_crt_flagellation.lua", "_crt_flagellation_policy.lua", "_crt_focused_spirit.lua",
         "_crt_foot_knight.lua", "_crt_foot_knight_policy.lua", "_crt_regression.lua",
         "_crt_rework_master_policy.lua", "_crt_settings_owner.lua", "_crt_talent_menu_guard.lua",
-        "_crt_talent_selection.lua", "_crt_talent_swap.lua", "_crt_tourney_catalog.lua",
+        "_crt_talent_selection.lua", "_crt_tourney_catalog.lua",
         "_crt_umbrella_audit_policy.lua", "_crt_wire_policy.lua", "_crt_wire_runtime.lua",
         "_lib_network_lookup.lua", "_lib_peer_parity.lua", "_lib_wire_catalog.lua",
         "career_tweaker.lua", "career_tweaker_armor_overcharge.lua", "career_tweaker_balance.lua",

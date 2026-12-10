@@ -24,8 +24,14 @@ return function(H, repo_root)
             .. "/career_tweaker/scripts/mods/career_tweaker/career_tweaker.lua"
         local guard_path = repo_root
             .. "/career_tweaker/scripts/mods/career_tweaker/_crt_talent_menu_guard.lua"
+        -- WP-CIM-10: the dormant swap engine lives in the archive, outside the
+        -- shipped tree.
         local dormant_swap_path = repo_root
-            .. "/career_tweaker/scripts/mods/career_tweaker/_crt_talent_swap.lua"
+            .. "/_archive/career_tweaker_talent_swap/_crt_talent_swap.lua"
+        local shipped = io.open(repo_root
+            .. "/career_tweaker/scripts/mods/career_tweaker/_crt_talent_swap.lua", "rb")
+        if shipped then shipped:close() end
+        H.equal(shipped, nil, "_crt_talent_swap.lua is back in the shipped tree")
         local entry_file = assert(io.open(entry_path, "rb"))
         local entry_source = entry_file:read("*a")
         entry_file:close()

@@ -85,7 +85,7 @@ Manifest = the `mod:dofile` order in `career_tweaker.lua`. Data files
 | `career_tweaker_mutex.lua` | Mutex cluster framework ("pick one of N" checkbox groups), enforced from `on_setting_changed`. | returns `{ declare, enforce, active, snapshot }` | after oe |
 | `_crt_talent_selection.lua` | Pure snapshot/equality policy for the independent no-op talent-menu close guard (#283). | returns `{ snapshot, equal }`, published as `mod._crt.talent_selection` by the guard | loaded by `_crt_talent_menu_guard.lua` |
 | `_crt_talent_menu_guard.lua` | Desktop/controller talent-picker lifecycle guard. Skips only an identical close so live accumulated talent buffs are not rebuilt; changed or invalid selections delegate to vanilla. | sets `talent_menu_guard_installed`; installs four bounded hooks | after the public-beta swap exclusion, before diagnostics |
-| `_crt_talent_swap.lua` | Dormant historical talent-tree + ability/passive swap engine. Saved `talent_swap_*` values remain in VMF storage, but the beta exposes no widgets and never loads this module. | none in the beta | **not loaded in the beta line** |
+| `_crt_talent_swap.lua` | Archived (WP-CIM-10, OD-CIM-06 default "remove"): `_archive/career_tweaker_talent_swap/_crt_talent_swap.lua`. Historical talent-tree + ability/passive swap engine; its `talent_swap_*` strings were removed. Saved `talent_swap_*` values stay reserved in VMF storage. | none | **not in the shipped tree** |
 | `_crt_diagnostics.lua` | Read-only talent/buff diagnostics: `/crt_dump_talents`, the reusable dump body, the per-session auto-dump harness + retry pump. | `mod.crt_dump_career_talents` (mod method), `mod._crt_auto_dump_check`, `mod._crt_dump_retry_tick(dt)`, `mod._crt_start_dump_retry` | after talent |
 | `_crt_umbrella_audit_policy.lua` | Read-only #221 ownership census for the subgroup-master boundary. It counts the live native/Tourney catalogs and the Unchained, Engineer, and armor clusters without writing settings or installing hooks; `cluster_gates=N/4` derives from the cluster families registered in the rework-master policy (`gated_clusters`, `cluster_ids`) rather than a literal. | `mod._crt.umbrella_audit_policy`; `mod._crt.umbrella_audit()`; `/crt_umbrella_audit` | after the #445 policy, before master callbacks |
 | `_lib_peer_parity.lua` | COPIED single-source shared lib (master: `tools/shared_lib/_lib_peer_parity.lua`). The issue-371 peer-parity beacon factory. Do NOT diverge from master. | returns a factory function | dofile'd inside the beacon block |
@@ -95,8 +95,8 @@ Manifest = the `mod:dofile` order in `career_tweaker.lua`. Data files
 ## Where new code goes
 
 1. **A redesigned talent/ability casting-transposition concern** → work behind
-   the public-beta exclusion first. Do not restore the widget group or load
-   `_crt_talent_swap.lua` until its identity/lifecycle design has deterministic
+   the public-beta exclusion first. Do not restore the widget group or bring
+   back `_archive/career_tweaker_talent_swap/_crt_talent_swap.lua` until its identity/lifecycle design has deterministic
    tests and explicit user approval for a later beta.
 2. **A new rework / balance tweak** → the bounded hook-neutral catalogue owner
    whose existing scope matches it (`_crt_balance_catalog_engineer.lua` for
@@ -162,7 +162,7 @@ even though its assertion now targets 0.75 seconds.
   the `_dbg` helpers, and `MOD_VERSION` as module-locals at load. It also asserts
   that the beta exclusion markers are present and the retired runtime exports
   remain nil.
-- **`_crt_talent_swap.lua` is deliberately absent from the manifest.** Its
+- **`_crt_talent_swap.lua` is archived and absent from the manifest.** Its
   casting/transposition exports and mutation lifecycle remain excluded. The
   independent `_crt_talent_menu_guard.lua` owns the only active talent-window
   hooks and does not read or expose any `talent_swap_*` state.

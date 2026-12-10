@@ -1,0 +1,11 @@
+{
+  "name": "crt-cases",
+  "purpose": "WP-CIM-10 RIG: Career Tweaker pure-data rework rows apply and restore on the live BuffTemplates, and the closure rows' named regression checks pass (the case runs /crt_regression_test itself before its T.expect_rt reads).",
+  "mods": ["1369573612", "3716286199"],
+  "expect_mods": ["VMF", "crt"],
+  "timeout": 600,
+  "cases": [
+    { "id": "smoke_keep", "arena": "keep", "file": "../_rig/smoke_keep.lua" },
+    { "id": "crt_rework_patch_rows", "arena": "keep", "file": "../crt/rework_patch_rows.lua" }
+  ]
+}

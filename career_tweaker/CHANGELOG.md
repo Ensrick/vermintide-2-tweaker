@@ -1,5 +1,26 @@
 # Career Tweaker Changelog
 
+## 0.4.36-beta (2026-11-22) - Shipped tree matches the stated purpose; catalogue rows checkable (WP-CIM-10)
+
+- Talent/ability swapping is removed from the shipped tree (OD-CIM-06 default):
+  `_crt_talent_swap.lua` moves to `_archive/career_tweaker_talent_swap/` and the
+  `talent_swap_*` strings (plus their unused `career_swapping_group` label) are
+  removed. It was never loaded in the beta; the entry's public-beta boundary and
+  the `public_beta_talent_swaps_disabled` check stay, and saved `talent_swap_*`
+  values stay reserved.
+- The commented-out Big Rebalance widget block (`career_tweaker_data.lua`) and
+  the commented-out `cbr_*` strings (`career_tweaker_localization.lua`) move to
+  `_archive/career_tweaker_big_rebalance/`. Both were long comments, never loaded;
+  `qa/check_retired_big_rebalance.ps1` and `test_crt_retired_big_rebalance` still pass.
+- Stated purpose (mod description, repo `CLAUDE.md`, `README.md`): "Toggleable
+  talent and passive reworks, family presets, armor and overcharge options, hero
+  level override."
+- Offline: new `test_crt_catalog_targets` (every `patches` row names a buff
+  template defined in the decompiled game or registered by crt; 66 rows) and
+  `test_crt_apply_restore_roundtrip` (the 13 pure-data rows round-trip through the
+  production apply/restore engine). Rig: new `qa/runtime/crt/rework_patch_rows.lua`
+  and plan `crt-cases`.
+
 ## 0.4.35-beta (2026-11-15) - Regression suite results on the engine log (WP-CIM-05)
 
 - `/crt_regression_test` runs through the shared runner `_lib_rt_runner.lua`:
